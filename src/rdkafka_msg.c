@@ -139,6 +139,40 @@ void rd_kafka_msg_destroy(rd_kafka_t *rk, rd_kafka_msg_t *rkm) {
 
 
 /**
+ * rd_free all msgs in msgq and reinitialize the msgq.
+ *
+ * The messages leave curr_msgs in one subtraction, so a delivery report
+ * takes its lock once rather than once per message.
+ */
+void rd_kafka_msgq_purge(rd_kafka_t *rk, rd_kafka_msgq_t *rkmq) {
+        rd_kafka_msg_t *rkm, *next;
+        rd_kafka_t *acct_rk = rk;
+        unsigned int cnt    = 0;
+        size_t size         = 0;
+
+        next = TAILQ_FIRST(&rkmq->rkmq_msgs);
+        while (next) {
+                rkm  = next;
+                next = TAILQ_NEXT(next, rkm_link);
+
+                if (rkm->rkm_flags & RD_KAFKA_MSG_F_ACCOUNT) {
+                        if (!acct_rk)
+                                acct_rk = rkm->rkm_rkmessage.rkt->rkt_rk;
+                        cnt++;
+                        size += rkm->rkm_len;
+                        rkm->rkm_flags &= ~RD_KAFKA_MSG_F_ACCOUNT;
+                }
+                rd_kafka_msg_destroy(rk, rkm);
+        }
+
+        if (cnt > 0)
+                rd_kafka_curr_msgs_sub(acct_rk, cnt, size);
+
+        rd_kafka_msgq_init(rkmq);
+}
+
+
+/**
  * @brief Create a new Producer message, copying the payload as
  *        indicated by msgflags.
  *
@@ -249,7 +283,9 @@ static rd_kafka_msg_t *rd_kafka_msg_new0(rd_kafka_topic_t *rkt,
                 return NULL;
         }
 
-        if (msgflags & RD_KAFKA_MSG_F_BLOCK)
+        if (msgflags & RD_KAFKA_MSG_F_PREPAID)
+                *errp = RD_KAFKA_RESP_ERR_NO_ERROR;
+        else if (msgflags & RD_KAFKA_MSG_F_BLOCK)
                 *errp = rd_kafka_curr_msgs_add(
                     rkt->rkt_rk, 1, len, 1 /*block*/,
                     (msgflags & RD_KAFKA_MSG_F_RKT_RDLOCKED) ? &rkt->rkt_lock
@@ -266,7 +302,9 @@ static rd_kafka_msg_t *rd_kafka_msg_new0(rd_kafka_topic_t *rkt,
 
         rkm = rd_kafka_msg_new00(
             rkt, force_partition,
-            msgflags | RD_KAFKA_MSG_F_ACCOUNT /* curr_msgs_add() */, payload,
+            (msgflags & ~RD_KAFKA_MSG_F_PREPAID) |
+                RD_KAFKA_MSG_F_ACCOUNT /* curr_msgs_add() */,
+            payload,
             len, key, keylen, msg_opaque);
 
         memset(&rkm->rkm_u.producer, 0, sizeof(rkm->rkm_u.producer));
@@ -745,6 +783,29 @@ int rd_kafka_produce_batch(rd_kafka_topic_t *app_rkt,
                 msgflags |= RD_KAFKA_MSG_F_RKT_RDLOCKED;
         }
 
+        /* Count the whole batch in curr_msgs at once, so the batch takes that
+         * lock once: if the queue has no room for all of it, none of it is
+         * queued. A batch the queue cannot hold even when empty is counted
+         * message by message, so it can still be queued in parts. The
+         * limits are set once, by rd_kafka_new(), so they are read unlocked. */
+        if (!all_err && !(msgflags & RD_KAFKA_MSG_F_BLOCK)) {
+                rd_kafka_t *rk = rkt->rkt_rk;
+                size_t size    = 0;
+
+                for (i = 0; i < message_cnt; i++)
+                        if (rkmessages[i].payload)
+                                size += rkmessages[i].len;
+
+                if ((rk->rk_curr_msgs.max_cnt == 0 ||
+                     (unsigned int)message_cnt <= rk->rk_curr_msgs.max_cnt) &&
+                    size <= rk->rk_curr_msgs.max_size) {
+                        all_err = rd_kafka_curr_msgs_add(
+                            rk, (unsigned int)message_cnt, size, 0, NULL);
+                        if (!all_err)
+                                msgflags |= RD_KAFKA_MSG_F_PREPAID;
+                }
+        }
+
         for (i = 0; i < message_cnt; i++) {
                 rd_kafka_msg_t *rkm;
 
@@ -767,6 +828,12 @@ int rd_kafka_produce_batch(rd_kafka_topic_t *app_rkt,
                 if (unlikely(!rkm)) {
                         if (rkmessages[i].err == RD_KAFKA_RESP_ERR__QUEUE_FULL)
                                 all_err = rkmessages[i].err;
+                        else if (msgflags & RD_KAFKA_MSG_F_PREPAID)
+                                /* Give back what the batch counted for it */
+                                rd_kafka_curr_msgs_sub(
+                                    rkt->rkt_rk, 1,
+                                    rkmessages[i].payload ? rkmessages[i].len
+                                                          : 0);
                         continue;
                 }
 

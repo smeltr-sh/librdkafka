@@ -38,6 +38,7 @@
  * @brief Internal RD_KAFKA_MSG_F_.. flags
  */
 #define RD_KAFKA_MSG_F_RKT_RDLOCKED 0x100000 /* rkt is rdlock():ed */
+#define RD_KAFKA_MSG_F_PREPAID      0x200000 /* produce_batch() counted it */
 
 
 /**
@@ -349,20 +350,7 @@ static RD_INLINE RD_UNUSED void rd_kafka_msgq_prepend(rd_kafka_msgq_t *dst,
 /**
  * rd_free all msgs in msgq and reinitialize the msgq.
  */
-static RD_INLINE RD_UNUSED void rd_kafka_msgq_purge(rd_kafka_t *rk,
-                                                    rd_kafka_msgq_t *rkmq) {
-        rd_kafka_msg_t *rkm, *next;
-
-        next = TAILQ_FIRST(&rkmq->rkmq_msgs);
-        while (next) {
-                rkm  = next;
-                next = TAILQ_NEXT(next, rkm_link);
-
-                rd_kafka_msg_destroy(rk, rkm);
-        }
-
-        rd_kafka_msgq_init(rkmq);
-}
+void rd_kafka_msgq_purge(rd_kafka_t *rk, rd_kafka_msgq_t *rkmq);
 
 
 /**
