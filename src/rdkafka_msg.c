@@ -1408,8 +1408,13 @@ rd_kafka_message_setup(rd_kafka_op_t *rko, rd_kafka_message_t *rkmessage) {
         }
 
 
+        /* A fetched message's op holds its partition, which holds the
+         * topic, so the message takes no reference of its own: threads
+         * consuming one topic would contend on its count. */
         if (!rkmessage->rkt && rkt)
-                rkmessage->rkt = rd_kafka_topic_keep(rkt);
+                rkmessage->rkt = rko->rko_type == RD_KAFKA_OP_FETCH
+                                     ? rkt
+                                     : rd_kafka_topic_keep(rkt);
 
         if (rktp)
                 rkmessage->partition = rktp->rktp_partition;

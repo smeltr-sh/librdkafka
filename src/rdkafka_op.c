@@ -357,6 +357,8 @@ void rd_kafka_op_destroy(rd_kafka_op_t *rko) {
 
         switch (rko->rko_type & ~RD_KAFKA_OP_FLAGMASK) {
         case RD_KAFKA_OP_FETCH:
+                /* Its topic is held by its partition (message_setup). */
+                rko->rko_u.fetch.rkm.rkm_rkmessage.rkt = NULL;
                 rd_kafka_msg_destroy(NULL, &rko->rko_u.fetch.rkm);
                 /* Decrease refcount on rkbuf to eventually rd_free shared buf*/
                 if (rko->rko_u.fetch.rkbuf)
