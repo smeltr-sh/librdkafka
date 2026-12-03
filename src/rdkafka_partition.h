@@ -324,6 +324,9 @@ struct rd_kafka_toppar_s {                           /* rd_kafka_toppar_t */
                                         * this partition until this
                                         * absolute timestamp
                                         * expires. */
+        rd_bool_t rktp_fetch_queue_full; /* Left out of fetches until
+                                          * its queue has room.
+                                          * Locality: broker thread */
 
         /** Offset to query broker for. */
         rd_kafka_fetch_pos_t rktp_query_pos;

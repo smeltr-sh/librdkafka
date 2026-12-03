@@ -3362,6 +3362,7 @@ void rd_kafka_broker_share_rpc(rd_kafka_broker_t *rkb,
  */
 int rd_kafka_broker_fetch_toppars(rd_kafka_broker_t *rkb, rd_ts_t now) {
         rd_kafka_toppar_t *rktp;
+        int fetch_wait_ms;
         rd_kafka_buf_t *rkbuf;
         int cnt                     = 0;
         size_t of_TopicArrayCnt     = 0;
@@ -3423,8 +3424,19 @@ int rd_kafka_broker_fetch_toppars(rd_kafka_broker_t *rkb, rd_ts_t now) {
                 /* ReplicaId */
                 rd_kafka_buf_write_i32(rkbuf, -1);
 
-        /* MaxWaitTime */
-        rd_kafka_buf_write_i32(rkbuf, rkb->rkb_rk->rk_conf.fetch_wait_max_ms);
+        /* MaxWaitTime: a partition left out because its queue was full
+         * can only rejoin with the next request, so while one waits the
+         * request waits no longer than that partition's backoff. */
+        fetch_wait_ms = rkb->rkb_rk->rk_conf.fetch_wait_max_ms;
+        TAILQ_FOREACH(rktp, &rkb->rkb_toppars, rktp_rkblink) {
+                if (rktp->rktp_fetch_queue_full) {
+                        fetch_wait_ms = RD_MIN(
+                            fetch_wait_ms,
+                            rkb->rkb_rk->rk_conf.fetch_queue_backoff_ms);
+                        break;
+                }
+        }
+        rd_kafka_buf_write_i32(rkbuf, fetch_wait_ms);
         /* MinBytes */
         rd_kafka_buf_write_i32(rkbuf, rkb->rkb_rk->rk_conf.fetch_min_bytes);
 
@@ -3673,6 +3685,7 @@ rd_ts_t rd_kafka_toppar_fetch_decide(rd_kafka_toppar_t *rktp,
         int32_t version;
         rd_ts_t ts_backoff      = 0;
         rd_bool_t lease_expired = rd_false;
+        rd_bool_t queue_full    = rd_false;
 
         rd_kafka_toppar_lock(rktp);
 
@@ -3761,6 +3774,7 @@ rd_ts_t rd_kafka_toppar_fetch_decide(rd_kafka_toppar_t *rktp,
                 reason       = "fetch backed off";
                 ts_backoff   = rktp->rktp_ts_fetch_backoff;
                 should_fetch = 0;
+                queue_full   = rktp->rktp_fetch_queue_full;
         } else if (rd_kafka_q_len(rktp->rktp_fetchq) >=
                    rkb->rkb_rk->rk_conf.queued_min_msgs) {
                 /* Skip toppars who's local message queue is already above
@@ -3769,6 +3783,7 @@ rd_ts_t rd_kafka_toppar_fetch_decide(rd_kafka_toppar_t *rktp,
                 ts_backoff = rd_kafka_toppar_fetch_backoff(
                     rkb, rktp, RD_KAFKA_RESP_ERR__QUEUE_FULL);
                 should_fetch = 0;
+                queue_full   = rd_true;
 
         } else if ((int64_t)rd_kafka_q_size(rktp->rktp_fetchq) >=
                    rkb->rkb_rk->rk_conf.queued_max_msg_bytes) {
@@ -3776,9 +3791,12 @@ rd_ts_t rd_kafka_toppar_fetch_decide(rd_kafka_toppar_t *rktp,
                 ts_backoff = rd_kafka_toppar_fetch_backoff(
                     rkb, rktp, RD_KAFKA_RESP_ERR__QUEUE_FULL);
                 should_fetch = 0;
+                queue_full   = rd_true;
         }
 
 done:
+        rktp->rktp_fetch_queue_full = queue_full;
+
         /* Copy offset stats to finalized place holder. */
         rktp->rktp_offsets_fin = rktp->rktp_offsets;
 
