@@ -3426,7 +3426,7 @@ int rd_kafka_broker_fetch_toppars(rd_kafka_broker_t *rkb, rd_ts_t now) {
 
         /* MaxWaitTime: a partition left out because its queue was full
          * can only rejoin with the next request, so while one waits the
-         * request waits no longer than that partition's backoff. */
+         * request waits no longer than fetch.queue.backoff.ms. */
         fetch_wait_ms = rkb->rkb_rk->rk_conf.fetch_wait_max_ms;
         TAILQ_FOREACH(rktp, &rkb->rkb_toppars, rktp_rkblink) {
                 if (rktp->rktp_fetch_queue_full) {
