@@ -842,7 +842,8 @@ static const struct rd_kafka_property rd_kafka_properties[] = {
      "encryption, MAC and key exchange algorithm used to negotiate the "
      "security settings for a network connection using TLS or SSL network "
      "protocol. See manual page for `ciphers(1)` and "
-     "`SSL_CTX_set_cipher_list(3).",
+     "`SSL_CTX_set_cipher_list(3). "
+     "Built on AWS-LC, the list covers TLS 1.3 suites too.",
      _UNSUPPORTED_SSL},
     {_RK_GLOBAL, "ssl.curves.list", _RK_C_STR, _RK(ssl.curves_list),
      "The supported-curves extension in the TLS ClientHello message specifies "

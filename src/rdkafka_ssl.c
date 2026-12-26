@@ -2018,6 +2018,15 @@ int rd_kafka_ssl_ctx_init(rd_kafka_t *rk, char *errstr, size_t errstr_size) {
                                     "ssl.cipher.suites failed: ");
                         goto fail;
                 }
+#ifdef OPENSSL_IS_AWSLC
+                /* AWS-LC keeps TLS 1.3 suites in a list of their own, and
+                 * skips the names in each list that belong to the other. This
+                 * call fails when no TLS 1.3 suite is named, and the TLS 1.3
+                 * suites then stay as they were. */
+                if (!SSL_CTX_set_ciphersuites(ctx,
+                                              rk->rk_conf.ssl.cipher_suites))
+                        ERR_clear_error();
+#endif
         }
 
         /* Set up broker certificate verification. */
