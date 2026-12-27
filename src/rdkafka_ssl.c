@@ -2007,10 +2007,23 @@ int rd_kafka_ssl_ctx_init(rd_kafka_t *rk, char *errstr, size_t errstr_size) {
 
         /* Ciphers */
         if (rk->rk_conf.ssl.cipher_suites) {
+                int known;
                 rd_kafka_dbg(rk, SECURITY, "SSL", "Setting cipher list: %s",
                              rk->rk_conf.ssl.cipher_suites);
-                if (!SSL_CTX_set_cipher_list(ctx,
-                                             rk->rk_conf.ssl.cipher_suites)) {
+                known = SSL_CTX_set_cipher_list(ctx,
+                                                rk->rk_conf.ssl.cipher_suites);
+#ifdef OPENSSL_IS_AWSLC
+                /* AWS-LC keeps TLS 1.2 and TLS 1.3 suites in two lists. Each
+                 * call takes only the names that belong to its list, and fails
+                 * when the value has none. So the value is refused only when
+                 * both calls fail. When the value names no TLS 1.3 suite,
+                 * AWS-LC's default TLS 1.3 suites stay on offer. */
+                known |= SSL_CTX_set_ciphersuites(
+                    ctx, rk->rk_conf.ssl.cipher_suites);
+                if (known)
+                        ERR_clear_error();
+#endif
+                if (!known) {
                         /* Set a string that will prefix the
                          * the OpenSSL error message (which is lousy)
                          * to make it more meaningful. */
